@@ -1,107 +1,73 @@
 # wafem
 
-Lint-style link summary checks for HTML pages, implemented in TypeScript with zero dependencies.
+Dotenv file validator: wafem compares your `.env` with the example file and with the code that reads variables, then lists what is missing, unused or suspicious.
 
-Link summary checks for HTML pages (typescript, single file, no dependencies)
+## The usual morning
 
+You pull, start the service and it dies with a complaint about an undefined connection string. A teammate added a variable on their machine and in their own `.env`, and the example file never heard about it. wafem catches that at pull time.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about link summary
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/wafem/releases) and [wiki](https://github.com/tahuq/wafem/wiki)
-
-## The problem
-
-The lang attribute affects hyphenation and screen reader voice. That alone justifies a check. Add the fact that inline event handlers block a strict content security policy.
-
-## Setup
+## Running it
 
 ```sh
-npm install github:tahuq/wafem
+wafem
 ```
 
-Zero dependencies; requires Node 20 or newer.
+```
+missing    REDIS_URL          read in worker/queue.py:12, absent from .env
+undocument SENTRY_DSN         in .env, not in .env.example
+unused     LEGACY_API_HOST    in both files, never read
+shape      PORT               "8080 " has trailing space
+secret     .env.example       STRIPE_KEY looks like a live credential
+```
 
-## Quick start
+The last line deserves attention. Example files are committed, so a real key pasted there is public to everyone with access to the history.
+
+## Finding the reads
+
+It recognises `os.environ[...]`, `os.getenv`, `process.env.X`, `ENV['X']` and `os.Getenv`. Names assembled dynamically cannot be resolved, so declare them in `wafem.toml` under `dynamic`.
+
+## Typed expectations
+
+Add hints as comments in the example file:
+
+```
+PORT=8080            # int 1..65535
+DEBUG=false          # bool
+LOG_LEVEL=info       # one of debug,info,warn
+DATABASE_URL=        # url required
+```
+
+Values in your real file are checked against these. Error messages name the variable and the rule but never echo the value, so output is safe to paste into chat.
+
+## Parsing differences
+
+Shells, Docker Compose and the popular libraries disagree about quotes, `export` prefixes, inline `#` characters and `$VAR` expansion. `--dialect compose` checks your file the way that loader would read it, and `wafem explain KEY` shows the value each dialect would produce, masked except for length and whitespace.
+
+## Install
 
 ```sh
-npx wafem sample.html
+pip install ./wafem
 ```
 
-From code:
+Python 3.9 upward, no other packages.
 
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--stop", "sample.html"]);
-```
-
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
-
-## Command-line options
+## Useful options
 
 | Option | Effect |
 |---|---|
-| `--stop` | halt after the first failing check |
-| `--first N` | check only the first N pages |
-| `--no-output` | only the exit status matters |
+| `--file .env.ci` | check a different environment |
+| `--only missing` | restrict the categories |
+| `--write-example` | add absent names to the example with empty values |
+| `--strict` | treat unused entries as errors |
 
-## Checks
+## Exit codes
 
-- Heading levels are often skipped, which hurts navigation for screen readers.
-- A canonical link only helps when it points to a reachable page.
-- Relative links resolve against the base element when one is present.
-- Browsers repair broken markup differently than strict parsers.
+0 all consistent, 1 problems found, 2 a file could not be parsed.
 
-## Common questions
+## Out of bounds
 
-**Same input, same output?**
-Yes, byte for byte.
+wafem does not load variables into your process, encrypt anything or fetch from a secret manager. It reads text files and source code on disk. Its credential detection is pattern based and will miss a password that looks like an ordinary word, so treat a clean result as a small reassurance and nothing more.
 
-**Large inputs?**
-It reads pages incrementally, so memory use stays low.
+## Sharing safely
 
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
-
-
-## Not supported
-
-No automatic repair of broken pages; they are listed instead.
-
-## Reporting issues
-
-Open an issue with the smallest page that shows the problem.
-
-## Reference
-
-The lang attribute affects hyphenation and screen reader voice. Inline event handlers block a strict content security policy. Heading levels are often skipped, which hurts navigation for screen readers. A canonical link only helps when it points to a reachable page. Relative links resolve against the base element when one is present. Browsers repair broken markup differently than strict parsers.
-
-## Example run
-
-```
-[OK] wafem page=1 the lang attribute affects hyphenation and screen reader voi
-[WARN] wafem page=2 inline event handlers block a strict content security policy
-[FIXABLE] wafem page=3 heading levels are often skipped, which hurts navigation for
-[WARN] wafem page=4 a canonical link only helps when it points to a reachable pa
-[OK] wafem page=5 relative links resolve against the base element when one is 
-[WARN] wafem page=6 browsers repair broken markup differently than strict parser
-[WARN] wafem page=7 the lang attribute affects hyphenation and screen reader voi
-[WARN] wafem page=8 inline event handlers block a strict content security policy
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Results on stdout, errors on stderr. Unclear input is flagged rather than interpreted. Stable ordering of results.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+`wafem redact .env` writes a copy with every value replaced by a placeholder of the same type, which is handy when asking for help. Comments and ordering survive, so a colleague can see how your file is arranged without seeing what is in it. Review the result before sending it anyway, since someone may have written a password inside a comment and no parser can know that.
